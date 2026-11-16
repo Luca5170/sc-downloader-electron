@@ -10,13 +10,19 @@ const { AppError, DownloadError, describeResponse, getHost } = require('../util/
 const LANGUAGE_NAMES = {
   ita: 'Italiano', eng: 'Inglese', jpn: 'Giapponese', fra: 'Francese', fre: 'Francese', deu: 'Tedesco', ger: 'Tedesco', spa: 'Spagnolo',
 };
+const SAVED_LANGUAGES = ['ita', 'eng'];       // Subtitles kept in a downloaded file when nobody chose
+const ALL_LANGUAGES = '*';
+const SAME_LANGUAGE = { fre: 'fra', ger: 'deu' };
 const VTT_HEADER = /^WEBVTT[^\n]*\n(?:[^\n]+\n)*\n?/;
 
 
 // [ player page ]
-/** Script of the vixcloud player with the parameters of the video */
-async function getPlayerScript(urlEmbed) {
-  const response = await http.get(urlEmbed, { headers: { 'user-agent': getHeaders() } });
+/** Script of the vixcloud player with the parameters of the video, the player answers 403 without the page of the site that embeds it */
+async function getPlayerScript(urlEmbed, referer) {
+  const headers = { 'user-agent': getHeaders() };
+  if (referer) headers.referer = referer;
+
+  const response = await http.get(urlEmbed, { headers });
 
   if (!response.ok) throw new DownloadError(describeResponse(response, 'Il player'));
 

@@ -5,7 +5,7 @@ const anime = require('../api/anime');
 const nas = require('../lib/nas');
 const history = require('../util/history');
 const paths = require('../paths');
-const { formatAnime } = require('./anime_source');
+const { formatAnime, formatMany, getLanguages } = require('./anime_source');
 const { normalize, parseName } = require('./recommend');
 const { console } = require('../util/console');
 const { map, Mutex } = require('../util/pool');
@@ -25,7 +25,7 @@ function getGenres(record) {
   return new Set((record.genres || []).map((genre) => (typeof genre === 'string' ? genre : genre?.name)).filter(Boolean));
 }
 
-/** Name without the (ITA) of the dubbed copies, the same anime has one copy for every audio */
+/** Name without the (ITA) of the dubbed copies */
 function baseName(record) {
   return normalize((anime.getTitleName(record) || '').replace(/\(\s*ita\s*\)/gi, ''));
 }
@@ -79,23 +79,29 @@ async function listDownloads() {
   return found;
 }
 
-/** The anime of the site with this name, the year decides between anime with the same name */
+/** Folders of the dubbed copies end with -ita or (ITA) */
+function isDubbed(item) {
+  return /(-ita$|\(\s*ita\s*\))/i.test(item.slug || item.name);
+}
+
+/** The anime of the site with this name and the language of the download, the year decides between anime with the same name */
 async function findAnime(item) {
+  const language = isDubbed(item) ? anime.DUB : null;
+  const slug = (item.slug || '').replace(/-ita$/, '');
+  const name = item.name.replace(/\(\s*ita\s*\)/gi, '').trim();
   const sameName = [];
 
-  for (const record of await anime.client.search(item.name)) {
-    if (item.slug && record.slug === item.slug) return record;
+  for (const record of await anime.client.search(name)) {
+    if (slug && record.slug === slug) return { record, language };
 
-    const names = new Set(['title_it', 'title_eng', 'title'].map((key) => normalize(record[key])));
-    if (names.has(normalize(item.name))) {
-      if (item.year && String(record.date || '').slice(0, 4) === item.year) return record;
+    const names = new Set(['title_it', 'title', 'title_ja'].map((key) => normalize(record[key])));
+    if (names.has(normalize(name))) {
+      if (item.year && String(record.year || '') === item.year) return { record, language };
       sameName.push(record);
     }
   }
 
-  // The copy with the original audio before the dubbed one
-  sameName.sort((a, b) => Number(Boolean(a.dub)) - Number(Boolean(b.dub)));
-  return sameName[0] || null;
+  return sameName.length ? { record: sameName[0], language } : null;
 }
 
 function hasSources() {
@@ -122,13 +128,15 @@ async function importDownloads() {
   const imported = new Map();
 
   found.forEach((item, index) => {
-    const record = records[index];
-    if (!record || known.has(record.id)) return;
+    const match = records[index];
+    if (!match || !getLanguages(match.record).includes(match.language)) return;
 
-    const previous = imported.get(record.id);
+    const title = formatAnime(match.record, match.language);
+    if (known.has(title.id)) return;
+
+    const previous = imported.get(title.id);
     if (!previous || item.date > previous.date) {
-      const title = formatAnime(record);
-      imported.set(record.id, {
+      imported.set(title.id, {
         id: title.id, slug: title.slug, name: title.name, type: title.type, year: title.year, date: item.date, source: 'anime',
       });
     }
@@ -168,7 +176,9 @@ class AnimeRecommender {
     });
   }
 
-  async getInfo(animeId) {
+  /** Page of the anime, the dubbed title has the same one */
+  async getInfo(titleId) {
+    const [animeId] = anime.splitTitleId(titleId);
     if (!this.infos.has(animeId)) {
       try {
         this.infos.set(animeId, await anime.client.getInfo(animeId));
@@ -197,11 +207,12 @@ class AnimeRecommender {
     const recent = [...past].sort((a, b) => b.date - a.date).slice(0, MAX_SEEDS);
     const infos = await map(recent, (title) => this.getInfo(title.id), 6);
 
-    const ownedIds = new Set(past.map((title) => title.id));
+    // The same anime in the other language is owned too
+    const ownedIds = new Set([...past.map((title) => anime.splitTitleId(title.id)[0]), ...infos.filter(Boolean).map((info) => info.id)]);
     const ownedNames = new Set(infos.filter(Boolean).map(baseName));
 
     // Ids and rarity of the genres come from the most popular anime
-    const popular = [...await this.getList({ order: 'Popolarità' }), ...await this.getList({ order: 'Valutazione' })];
+    const popular = [...await this.getList({ sort_by: 'views' }), ...await this.getList({ sort_by: 'score' })];
     const genreIds = new Map();
     const frequency = new Map();
     for (const record of popular) {
@@ -224,15 +235,15 @@ class AnimeRecommender {
         .slice(0, 2);
 
       if (specific.length) {
-        const filters = { genres: specific.map((genre) => ({ id: genreIds.get(genre), name: genre })) };
-        searches.push({ ...filters, order: 'Popolarità' }, { ...filters, order: 'Valutazione' });
+        const filters = { 'genres[]': specific.map((genre) => genreIds.get(genre)) };
+        searches.push({ ...filters, sort_by: 'views' }, { ...filters, sort_by: 'score' });
       }
     });
 
-    // Other seasons and films of the same story, the related list has no image so their page is needed
+    // Other seasons and films of the same story, the related list has no genres so their page is needed
     const relatedIds = [];
     for (const seed of seeds) {
-      const others = seed.related.filter((record) => !ownedIds.has(record.id) && ['TV', 'Movie', 'ONA'].includes(record.type));
+      const others = seed.related.filter((record) => !ownedIds.has(record.id) && ['tv', 'movie', 'ona'].includes(String(record.type || '').toLowerCase()));
       for (const record of others.slice(0, MAX_RELATED)) if (!relatedIds.includes(record.id)) relatedIds.push(record.id);
     }
 
@@ -244,9 +255,9 @@ class AnimeRecommender {
       if (!ownedIds.has(record.id) && !ownedNames.has(baseName(record)) && !candidates.has(record.id)) candidates.set(record.id, record);
     }
 
-    // One copy for every anime, the original audio unless only the dubbed one is there
+    // One title for every anime, the original audio unless only the dubbed one is there
     const copies = new Map();
-    for (const record of [...candidates.values()].sort((a, b) => Number(Boolean(a.dub)) - Number(Boolean(b.dub)))) {
+    for (const record of candidates.values()) {
       if (!copies.has(baseName(record))) copies.set(baseName(record), record);
     }
     const chosen = new Map([...copies.values()].map((record) => [record.id, record]));
@@ -278,7 +289,7 @@ class AnimeRecommender {
       }
     }
 
-    const titles = [...picked.entries()].map(([recordId, because]) => formatAnime(chosen.get(recordId), `Perché hai scaricato ${because}`));
+    const titles = [...picked.entries()].flatMap(([recordId, because]) => formatMany([chosen.get(recordId)], null, `Perché hai scaricato ${because}`));
     return { titles, based_on: past.length };
   }
 }

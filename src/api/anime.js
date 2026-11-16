@@ -1,6 +1,5 @@
 // 18.09.26
 
-const cheerio = require('cheerio');
 const http = require('../util/http');
 const { getHeaders } = require('../util/headers');
 const { console } = require('../util/console');
@@ -10,12 +9,51 @@ const { finalize } = require('../lib/nas');
 const paths = require('../paths');
 const vixcloud = require('./vixcloud');
 
-// The site changes address from time to time, the old ones (.to, .it) send to the new one
-const DOMAINS = ['https://www.animeunity.co', 'https://www.animeunity.to', 'https://www.animeunity.it'];
-const EPISODES_PAGE = 120;      // The site gives at most 120 episodes for every request
+// The site changes address from time to time, the old ones send to the new one
+const DOMAINS = ['https://animeunity.cx', 'https://www.animeunity.co', 'https://www.animeunity.to', 'https://www.animeunity.it'];
+const ARCHIVE_PAGES = 3;        // The archive gives 30 anime for every page
+
+// Every episode has a video for every language: the dubbed one is shown in the gui as a title of its own,
+// with the id of the anime moved by this offset, like the copies (ITA) that the site had before
+const DUB = 'ita';
+const DUB_ID = 10000000;
+const SUB_LANGUAGES = ['jpn', 'chn', 'kor', 'eng'];
 
 
-/** Session with the site, its api wants the xsrf token of the session */
+function makeTitleId(animeId, language = null) {
+  return parseInt(animeId, 10) + (language === DUB ? DUB_ID : 0);
+}
+
+/** Id of the anime on the site and if it is the dubbed one */
+function splitTitleId(titleId) {
+  const id = parseInt(titleId, 10);
+  return id >= DUB_ID ? [id - DUB_ID, true] : [id, false];
+}
+
+/** Video of the episode in the language of the title, the original one has the italian subtitles */
+function pickVideo(videos, dubbed) {
+  const visible = (videos || []).filter((video) => !video.is_hidden);
+
+  if (dubbed) return visible.find((video) => video.language === DUB) || null;
+
+  for (const language of SUB_LANGUAGES) {
+    const video = visible.find((item) => item.language === language);
+    if (video) return video;
+  }
+
+  return visible.find((video) => video.language !== DUB) || null;
+}
+
+function decodeEntities(text) {
+  const named = { quot: '"', amp: '&', lt: '<', gt: '>', apos: "'" };
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, code) => {
+    if (code[0] === '#') return String.fromCodePoint(code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10));
+    return named[code.toLowerCase()] ?? entity;
+  });
+}
+
+
+/** Session with the site, a laravel app with inertia: the pages have their data inside, the rest is under /api */
 class AnimeUnity {
   constructor() {
     this.session = null;
@@ -76,63 +114,88 @@ class AnimeUnity {
     return response.raiseForStatus();
   }
 
-  /** Featured anime and last episodes, the site puts them inside the page */
-  async getHome() {
-    const $ = cheerio.load((await this.request('GET', '/')).text);
-    const carousel = $('the-carousel').attr('animes');
-    const latest = $('layout-items').attr('items-json');
+  /** Json of the api, the lists like genres go as genres[]=1&genres[]=2 */
+  async api(path, params = {}) {
+    const pairs = [];
+    for (const [key, value] of Object.entries(params)) {
+      if (Array.isArray(value)) value.forEach((item) => pairs.push([key, item]));
+      else pairs.push([key, value]);
+    }
 
+    return (await this.request('GET', `/api${path}`, { params: pairs, headers: { accept: 'application/json' } })).json();
+  }
+
+  /** Data of a page of the site, inertia puts it in the attribute data-page */
+  async page(path) {
+    const found = /data-page="([^"]*)"/.exec((await this.request('GET', path)).text);
+    if (!found) throw new Error(`La pagina ${path} di AnimeUnity non ha più i dati, forse il sito è cambiato`);
+
+    return JSON.parse(decodeEntities(found[1])).props || {};
+  }
+
+  /** Featured anime and last episodes */
+  async getHome() {
+    const props = await this.page('/');
     return {
-      featured: carousel ? JSON.parse(carousel) : [],
-      latest: latest ? JSON.parse(latest).data : [],
+      featured: props.carouselAnimes || [],
+      latest: props.latestEpisodes?.data || [],
     };
   }
 
-  async getArchive(filters = {}) {
-    const body = { title: false, type: false, year: false, order: false, status: false, genres: false, offset: 0, dubbed: false, season: false, ...filters };
-    return (await this.request('POST', '/archivio/get-animes', { json: body })).json().records || [];
+  /** Anime of the archive, filters: query, type, status, language, sort_by, genres[] */
+  async getArchive(filters = {}, pages = 1) {
+    const records = [];
+
+    for (let number = 1; number <= pages; number++) {
+      const data = await this.api('/archive', { page: number, ...filters });
+      records.push(...(data.data || []));
+      if (number >= (data.last_page || 1)) break;
+    }
+
+    return records;
   }
 
-  /** Quick search and archive search together, like the search bar of the site */
   async search(title) {
-    const found = new Map();
-
-    for (const record of (await this.request('POST', '/livesearch', { data: { title } })).json().records || []) {
-      if (!found.has(record.id)) found.set(record.id, record);
-    }
-
-    for (const record of await this.getArchive({ title })) {
-      if (!found.has(record.id)) found.set(record.id, record);
-    }
-
-    return [...found.values()];
+    return this.getArchive({ query: title }, ARCHIVE_PAGES);
   }
 
-  async getInfo(animeId) {
-    return (await this.request('GET', `/info_api/${animeId}/`)).json();
+  /** Anime with its related ones, the site sends to the right slug */
+  async getInfo(titleId) {
+    const [animeId] = splitTitleId(titleId);
+    const props = await this.page(`/anime/${animeId}-a`);
+    return { ...(props.anime || {}), related: props.relatedAnimes || [] };
   }
 
-  /** Related anime with images and slug, the info api gives them without */
-  async getRelated(animeId, slug) {
-    const player = cheerio.load((await this.request('GET', `/anime/${animeId}-${slug}`)).text)('video-player').attr('anime');
-    return player ? JSON.parse(player).related || [] : [];
-  }
-
-  /** Episodes from number start to end, asked in pages of the size allowed by the site */
-  async getEpisodes(animeId, start, end) {
+  /** Episodes from number start to end with the video in the language of the title, the id is the one of the video */
+  async getEpisodes(titleId, start, end) {
+    const [animeId, dubbed] = splitTitleId(titleId);
     const episodes = [];
+    let first = start;
 
-    for (let first = start; first <= end; first += EPISODES_PAGE) {
-      const last = Math.min(first + EPISODES_PAGE - 1, end);
-      const response = await this.request('GET', `/info_api/${animeId}/1`, { params: { start_range: first, end_range: last } });
-      episodes.push(...(response.json().episodes || []));
+    while (first <= end) {
+      const data = await this.api(`/anime/${animeId}/episodes`, { start: first });
+      const page = data.episodes || [];
+
+      for (const episode of page) {
+        const number = episode.seq_number_start || 0;
+        const video = pickVideo(episode.videos, dubbed);
+        if (video && number >= start && number <= end) episodes.push({ id: parseInt(video.id, 10), number: String(episode.number), runtime: video.runtime ?? null });
+      }
+
+      // The site gives a tab of episodes for every request
+      const last = Math.max(0, ...page.map((episode) => episode.seq_number_end || 0));
+      if (last < first) break;
+      first = last + 1;
     }
 
     return episodes;
   }
 
-  async getEmbedUrl(episodeId) {
-    return (await this.request('GET', `/embed-url/${episodeId}`)).text.trim();
+  async getEmbedUrl(titleId, videoId) {
+    const [animeId] = splitTitleId(titleId);
+    const embedUrl = (await this.page(`/anime/${animeId}-a/${videoId}`)).embedUrl;
+    if (!embedUrl) throw new Error('AnimeUnity non ha il player di questo episodio');
+    return embedUrl;
   }
 }
 
@@ -141,19 +204,19 @@ const client = new AnimeUnity();
 
 /** Italian title if the site has it, then the english one used by the site */
 function getTitleName(anime) {
-  return anime.title_it || anime.title_eng || anime.title || anime.slug;
+  return anime.title_it || anime.title || anime.title_ja || anime.slug;
 }
 
 /** Script of the vixcloud player with the parameters of the video */
 function getPlayerScript(embedUrl) {
-  return vixcloud.getPlayerScript(embedUrl);
+  return vixcloud.getPlayerScript(embedUrl, `${client.baseUrl}/`);
 }
 
 async function dwEpisode(animeId, slug, episodeId, episodeNumber, progressCallback = null, media = null) {
   console.print(`Download anime: ${slug} => episode ${episodeNumber}`);
 
   // Same vixcloud player of streamingcommunity
-  const embedUrl = await step("Ricerca dell'episodio su AnimeUnity", () => client.getEmbedUrl(episodeId));
+  const embedUrl = await step("Ricerca dell'episodio su AnimeUnity", () => client.getEmbedUrl(animeId, episodeId));
   const player = await step('Lettura del player', async () => vixcloud.readPlayer(await getPlayerScript(embedUrl)));
 
   const mp4Path = paths.videos('anime', slug, `${slug}_E${episodeNumber}.mp4`);
@@ -168,4 +231,4 @@ async function dwEpisode(animeId, slug, episodeId, episodeNumber, progressCallba
   return step('Salvataggio del file', () => finalize(mp4Path, media, progressCallback));
 }
 
-module.exports = { client, AnimeUnity, getTitleName, getPlayerScript, dwEpisode, DOMAINS };
+module.exports = { client, AnimeUnity, getTitleName, getPlayerScript, dwEpisode, DOMAINS, DUB, DUB_ID, makeTitleId, splitTitleId, pickVideo };

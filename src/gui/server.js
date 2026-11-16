@@ -447,7 +447,7 @@ class App {
         episode = parseInt(episodes[0].id, 10);
       }
 
-      return anime.getPlayerScript(await anime.client.getEmbedUrl(episode));
+      return anime.getPlayerScript(await anime.client.getEmbedUrl(titleId, episode));
     }
 
     const domain = this.site.domain;
