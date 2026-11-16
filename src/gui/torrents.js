@@ -57,6 +57,7 @@ class TorrentManager {
     this.nextId = 1;
     this.live = new Map();              // Last state of each torrent in qbittorrent, by item id
     this.uploadState = new Map();       // Upload running, by item id
+    this.cancelledUploads = new Set();  // Uploads stopped by the user, the running one ends at its next block
     this.uploads = new AsyncQueue();
     this.client = null;
     this.clientError = null;
@@ -415,9 +416,22 @@ class TorrentManager {
     const item = this.get(itemId);
     if (!item || item.phase !== 'done' || !item.warning) throw new TorrentError('Questo torrent non ha nulla da caricare');
 
-    Object.assign(item, { phase: 'upload', warning: null });
+    Object.assign(item, { phase: 'upload', warning: null, upload_stopped: false });
     this.uploads.put(itemId);
     this.save();
+  }
+
+  /**
+   * The user stops the upload to the nas: the files stay on the pc, the half file on the nas is removed.
+   * The files already sent stay there, 'Riprova' sends only the others. The nas coming back does not start it again.
+   */
+  stopUpload(itemId) {
+    const item = this.get(itemId);
+    if (!item || item.phase !== 'upload') throw new TorrentError('Questo torrent non si sta caricando sul NAS');
+
+    this.cancelledUploads.add(itemId);
+    Object.assign(item, { upload_stopped: true });
+    this.finish(item, 'caricamento sul NAS fermato');
   }
 
   getFolder(itemId) {
@@ -735,6 +749,7 @@ class TorrentManager {
 
       } finally {
         this.uploadState.delete(itemId);
+        this.cancelledUploads.delete(itemId);
       }
     }
   }
@@ -787,6 +802,9 @@ class TorrentManager {
     let sentBefore = 0;
 
     for (const [position, [file, local, remotePath]] of plan.entries()) {
+      // Stopped by the user between two files
+      if (this.cancelledUploads.has(itemId)) return;
+
       if (item.uploads.includes(remotePath)) {
         sentBefore += file.size;
         continue;
@@ -808,6 +826,9 @@ class TorrentManager {
       sentBefore += file.size;
     }
 
+    // Stopped when the last file had already arrived: everything is on the nas anyway
+    if (this.cancelledUploads.has(itemId) && plan.some(([, , remotePath]) => !item.uploads.includes(remotePath))) return;
+
     // Everything is on the nas: qbittorrent can forget the torrent, or keep sharing it
     if (torrentConfig.loadConfig().after_upload === 'remove') {
       try {
@@ -826,6 +847,7 @@ class TorrentManager {
 
     return (stage, sent) => {
       if (this.stopping) throw new DownloadCancelled(true);
+      if (this.cancelledUploads.has(itemId)) throw new DownloadCancelled(false);
 
       const elapsed = (Date.now() - started) / 1000;
       this.uploadState.set(itemId, {
@@ -844,7 +866,8 @@ class TorrentManager {
     const config = nas.loadConfig();
     if (!nas.isEnabled(config)) return;
 
-    const pending = this.items.filter((item) => item.phase === 'done' && item.warning && item.auto_uploads < MAX_AUTO_UPLOADS && item.hash);
+    const pending = this.items.filter((item) => item.phase === 'done' && item.warning && !item.upload_stopped
+      && item.auto_uploads < MAX_AUTO_UPLOADS && item.hash);
 
     if (!pending.length || !(await nas.isReachable(config))) return;
 
@@ -877,6 +900,7 @@ class TorrentManager {
       error: item.error,
       note: item.note || null,
       uploaded: item.uploads.length,
+      upload_stopped: Boolean(item.upload_stopped),
       remote: item.uploads[0] || null,
       progress: torrent ? torrent.progress ?? null : null,
       speed: torrent ? torrent.dlspeed ?? null : null,

@@ -441,7 +441,11 @@ async function upload(config, localPath, remotePath, password = null, progress =
     try {
       await put(sftp, localPath, tempPath, progress);
     } catch (error) {
-      if (error instanceof DownloadCancelled) throw error;
+      // Stopped by the user the half file goes away, when the program closes it is cleaned at the next upload
+      if (error instanceof DownloadCancelled) {
+        if (!error.keepFiles) await removePartial(sftp, tempPath);
+        throw error;
+      }
       await removePartial(sftp, tempPath);
       throw new NasError(`Trasferimento sul NAS non riuscito: ${error.message}`);
     }

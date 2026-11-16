@@ -2159,10 +2159,10 @@ function jobActions(job) {
 }
 
 // Stopping a long download by mistake is costly: the first click only asks for confirmation
-function confirmButton(label, onconfirm) {
+function confirmButton(label, onconfirm, question = 'Annullare?', again = 'Clicca di nuovo per annullare il download') {
   const node = h('button', { class: 'icon-button small confirmable', type: 'button', title: label, 'aria-label': label },
     icon('close'),
-    h('span', { class: 'confirm-text' }, 'Annullare?'));
+    h('span', { class: 'confirm-text' }, question));
   let timer = null;
 
   node.addEventListener('click', () => {
@@ -2174,7 +2174,7 @@ function confirmButton(label, onconfirm) {
     }
 
     node.classList.add('confirm');
-    node.setAttribute('aria-label', 'Clicca di nuovo per annullare il download');
+    node.setAttribute('aria-label', again);
     timer = setTimeout(() => {
       node.classList.remove('confirm');
       node.setAttribute('aria-label', label);
@@ -2919,6 +2919,7 @@ function setTorrentItems(items) {
 
     const name = mediaLabel(item.media);
     if (item.phase === 'upload') toast(`Torrent scaricato, lo carico sul NAS: ${name}`, 'info');
+    else if (item.phase === 'done' && item.upload_stopped) continue;
     else if (item.phase === 'done' && item.warning) toast(`Non caricato sul NAS: ${name} · ${item.warning}`, 'warning', { action: 'Vedi', onAction: openTorrents });
     else if (item.phase === 'done' && item.remote) toast(`Caricato sul NAS: ${name}`, 'success');
     else if (item.phase === 'done') toast(`Torrent completato: ${name}`, 'success', { action: 'Vedi', onAction: openTorrents });
@@ -3042,6 +3043,7 @@ function torrentActions(item) {
       : button('pause', 'Metti in pausa', () => torrentCommand('/api/torrents/pause', { id: item.id, paused: true })));
   }
   if (item.phase === 'download') actions.push(confirmButton('Annulla e cancella i file scaricati', () => torrentCommand('/api/torrents/discard', { id: item.id })));
+  if (item.phase === 'upload') actions.push(confirmButton('Ferma il caricamento sul NAS (i file restano sul PC)', () => torrentCommand('/api/torrents/upload/stop', { id: item.id }), 'Fermare?', 'Clicca di nuovo per fermare il caricamento'));
   if (item.phase === 'done' && item.in_client && !state.status?.remote_client) actions.push(button('folder', 'Mostra i file', () => torrentCommand('/api/torrents/open', { id: item.id })));
   if (item.phase === 'done' && item.warning && torrent.status?.nas && item.in_client) actions.push(button('upload', 'Riprova il caricamento sul NAS', () => torrentCommand('/api/torrents/upload', { id: item.id })));
   if (item.phase === 'done' || item.phase === 'error') actions.push(button('close', 'Togli dalla lista (i file restano)', () => torrentCommand('/api/torrents/discard', { id: item.id })));

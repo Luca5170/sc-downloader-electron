@@ -595,6 +595,11 @@ class App {
     return { items: this.torrents.list() };
   }
 
+  torrentStopUpload(query, body) {
+    this.torrents.stopUpload(parseInt_(body.id, 'id'));
+    return { items: this.torrents.list() };
+  }
+
   torrentOpen(query, body) {
     const folder = this.torrents.getFolder(parseInt_(body.id, 'id'));
 
@@ -751,6 +756,7 @@ const ROUTES = {
   'POST /api/torrents/discard': App.prototype.torrentDiscard,
   'POST /api/torrents/pause': App.prototype.torrentPause,
   'POST /api/torrents/upload': App.prototype.torrentUpload,
+  'POST /api/torrents/upload/stop': App.prototype.torrentStopUpload,
   'POST /api/torrents/open': App.prototype.torrentOpen,
   'GET /api/torrents/config': App.prototype.torrentConfig,
   'POST /api/torrents/config': App.prototype.saveTorrentConfig,
