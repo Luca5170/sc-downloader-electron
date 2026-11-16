@@ -4,7 +4,9 @@
 // closing the window closes the program, but only when no download is running (it waits in the tray meanwhile).
 
 const path = require('path');
-const { app, BrowserWindow, Menu, Notification, Tray, safeStorage, session, shell } = require('electron');
+const electron = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, safeStorage, session, shell } = electron;
+const { Updater } = require('./updater');
 
 const ICON = path.join(__dirname, 'assets', 'icon.ico');
 const IDLE_CHECK = 4000;
@@ -16,6 +18,7 @@ let tray = null;
 let idleTimer = null;
 let quitting = false;
 let notified = false;
+let updater = null;
 
 
 // [ start ]
@@ -96,6 +99,10 @@ function createWindow() {
     }
   });
 
+  window_.on('focus', () => {
+    if (updater) updater.onFocus();
+  });
+
   window_.on('closed', () => {
     window_ = null;
   });
@@ -125,6 +132,7 @@ function runInBackground() {
     tray.setToolTip('SC Downloader: download in corso');
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: 'Apri SC Downloader', click: showWindow },
+      { label: 'Controlla aggiornamenti', click: () => updater && updater.check(true) },
       { type: 'separator' },
       { label: 'Esci (i download riprendono al prossimo avvio)', click: () => app.quit() },
     ]));
@@ -177,6 +185,14 @@ if (!app.requestSingleInstanceLock()) {
     core = await server.start();
     core.server = server;
     createWindow();
+
+    updater = new Updater({
+      electron,
+      getWindow: () => window_,
+      isBusy: () => core.app.isBusy(),
+      quit: () => app.quit(),
+    });
+    updater.start();
   }).catch((error) => {
     require('./src/util/log').logError('The program stopped', error);
     const { dialog } = require('electron');
