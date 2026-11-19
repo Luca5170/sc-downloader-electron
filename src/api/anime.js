@@ -32,7 +32,9 @@ function splitTitleId(titleId) {
 
 /** Video of the episode in the language of the title, the original one has the italian subtitles */
 function pickVideo(videos, dubbed) {
-  const visible = (videos || []).filter((video) => !video.is_hidden);
+  // The site hides some videos (cyberpunk edgerunners has only the last episode visible) but their player works,
+  // so the visible ones come first and the hidden ones are kept
+  const visible = [...(videos || [])].sort((a, b) => Boolean(a.is_hidden) - Boolean(b.is_hidden));
 
   if (dubbed) return visible.find((video) => video.language === DUB) || null;
 
