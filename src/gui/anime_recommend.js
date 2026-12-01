@@ -8,7 +8,8 @@ const paths = require('../paths');
 const { formatAnime, formatMany, getLanguages } = require('./anime_source');
 const { normalize, parseName } = require('./recommend');
 const { console } = require('../util/console');
-const { map, Mutex } = require('../util/pool');
+const http = require('../util/http');
+const { Mutex } = require('../util/pool');
 
 const MAX_TITLES = 20;          // Titles in the row
 const MAX_SEEDS = 10;           // Recent downloads used to find new titles
@@ -123,7 +124,12 @@ async function importDownloads() {
     return;
   }
 
-  const records = await map(found, (item) => findAnime(item).catch(() => null), 6);
+  // One search at a time, hundreds together get the program banned
+  const records = [];
+  for (const item of found) {
+    await http.background.wait();
+    records.push(await findAnime(item).catch(() => null));
+  }
   const known = new Set(getPast().map((title) => title.id));
   const imported = new Map();
 
@@ -148,6 +154,13 @@ async function importDownloads() {
 
 
 // [ recommendations ]
+/** Results of action(item) one at a time, the requests of the recommendations do not go together */
+async function inOrder(items, action) {
+  const results = [];
+  for (const item of items) results.push(await action(item));
+  return results;
+}
+
 /** Anime similar to the past downloads: other seasons of the same story and anime with the same genres */
 class AnimeRecommender {
   constructor() {
@@ -180,6 +193,7 @@ class AnimeRecommender {
   async getInfo(titleId) {
     const [animeId] = anime.splitTitleId(titleId);
     if (!this.infos.has(animeId)) {
+      await http.background.wait();
       try {
         this.infos.set(animeId, await anime.client.getInfo(animeId));
       } catch {
@@ -193,6 +207,7 @@ class AnimeRecommender {
   async getList(filters) {
     const key = JSON.stringify(Object.entries(filters).sort());
     if (!this.lists.has(key)) {
+      await http.background.wait();
       try {
         this.lists.set(key, await anime.client.getArchive(filters));
       } catch {
@@ -205,7 +220,7 @@ class AnimeRecommender {
 
   async compute(past) {
     const recent = [...past].sort((a, b) => b.date - a.date).slice(0, MAX_SEEDS);
-    const infos = await map(recent, (title) => this.getInfo(title.id), 6);
+    const infos = await inOrder(recent, (title) => this.getInfo(title.id));
 
     // The same anime in the other language is owned too
     const ownedIds = new Set([...past.map((title) => anime.splitTitleId(title.id)[0]), ...infos.filter(Boolean).map((info) => info.id)]);
@@ -247,8 +262,8 @@ class AnimeRecommender {
       for (const record of others.slice(0, MAX_RELATED)) if (!relatedIds.includes(record.id)) relatedIds.push(record.id);
     }
 
-    const lists = await map(searches, (filters) => this.getList(filters), 6);
-    const relatedInfos = await map(relatedIds, (animeId) => this.getInfo(animeId), 6);
+    const lists = await inOrder(searches, (filters) => this.getList(filters));
+    const relatedInfos = await inOrder(relatedIds, (animeId) => this.getInfo(animeId));
 
     const candidates = new Map();
     for (const record of [...lists.flat(), ...relatedInfos.filter(Boolean)]) {

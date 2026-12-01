@@ -169,10 +169,10 @@ function describeNetwork(error) {
   const text = `${error.message} ${error.cause?.message || ''}`.toLowerCase();
 
   if (TLS_PATTERN.test(code) || text.includes('certificate')) {
-    return `Connessione sicura con ${host} non riuscita (certificato non valido): spesso è il provider che blocca il sito, prova un DNS come 1.1.1.1`;
+    return `Connessione sicura con ${host} non riuscita (certificato non valido): spesso è il provider che blocca il sito, prova una VPN`;
   }
   if (DNS_CODES.has(code) || text.includes('getaddrinfo')) {
-    return `Il dominio ${host} non esiste o non viene trovato: l'indirizzo è sbagliato o è cambiato, oppure il provider lo blocca (prova un DNS come 1.1.1.1)`;
+    return `Il dominio ${host} non esiste o non viene trovato: l'indirizzo è sbagliato o è cambiato, oppure il provider lo blocca (prova una VPN)`;
   }
   if (TIMEOUT_CODES.has(code) || text.includes('timed out') || text.includes('timeout')) {
     return `${host} non ha risposto in tempo: il sito è lento o irraggiungibile, riprova tra poco`;

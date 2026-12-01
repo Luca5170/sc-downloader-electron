@@ -346,6 +346,40 @@ async function makeFolders(sftp, remote) {
   }
 }
 
+/** Folder of the settings (film, series, anime) that holds a path of the nas */
+function getBaseFolder(config, remotePath) {
+  const bases = ['film_path', 'tv_path', 'anime_path']
+    .map((key) => String(config[key] || '').replace(/\/+$/, ''))
+    .filter((base) => base && remotePath.startsWith(`${base}/`));
+
+  return bases.sort((a, b) => b.length - a.length)[0] || null;
+}
+
+/**
+ * A folder that exists and is the wrong one by a single piece, like /home/Serie TV for /home/Luca/Serie TV:
+ * on many nas the sftp shows the home of the user as /home, so the name of the user is one folder too many
+ */
+async function findSimilarFolder(sftp, remote) {
+  const parts = remote.split('/').filter(Boolean);
+  const start = remote.startsWith('/') ? '/' : '';
+
+  for (let index = parts.length - 2; index >= 0; index -= 1) {
+    const candidate = start + parts.filter((part, other) => other !== index).join('/');
+    if (await sftp.isFolder(candidate)) return candidate;
+  }
+
+  return null;
+}
+
+/** The folder of the settings must be there: a wrong path would hide the files in a new folder */
+async function checkBaseFolder(sftp, base) {
+  if (!base || await sftp.isFolder(base)) return;
+
+  const similar = await findSimilarFolder(sftp, base);
+  if (similar) throw new NasError(`La cartella ${base} non esiste sul NAS, forse è ${similar}: correggila nelle impostazioni`);
+  throw new NasError(`La cartella ${base} non esiste sul NAS: creala o correggi il percorso nelle impostazioni`);
+}
+
 /** Check the connection and the folders, return what the gui shows */
 function testConnection(config, password = null) {
   return withSftp(config, async (sftp) => {
@@ -365,9 +399,12 @@ function testConnection(config, password = null) {
         continue;
       }
 
+      const exists = await sftp.isFolder(remote);
+
       folders[key] = {
         path: remote,
-        exists: await sftp.isFolder(remote),
+        exists,
+        similar: exists ? null : await findSimilarFolder(sftp, remote.replace(/\/+$/, '')),
         near: await listFolders(sftp, path.posix.dirname(remote) || '/'),
       };
     }
@@ -427,6 +464,7 @@ async function upload(config, localPath, remotePath, password = null, progress =
 
   try {
     const folder = path.posix.dirname(remotePath);
+    await checkBaseFolder(sftp, getBaseFolder(config, remotePath));
     await makeFolders(sftp, folder);
 
     // Half files left by a program closed during an upload
@@ -554,6 +592,6 @@ async function finalize(localPath, media = null, progressCallback = null) {
 
 module.exports = {
   NasError, PASSWORD_ENV, loadConfig, saveConfig, isEnabled, getPassword, savePassword,
-  cleanName, getFileName, getRemotePath, renameLocal, isReachable, openSftp, withSftp, testConnection,
+  cleanName, getFileName, getRemotePath, getBaseFolder, findSimilarFolder, renameLocal, isReachable, openSftp, withSftp, testConnection,
   upload, makeProgress, finalize,
 };

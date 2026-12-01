@@ -1,22 +1,21 @@
-// 3.12.23 -> 10.12.23
+// 3.12.23 -> 01.12.26
 
-// User agent of a recent Chrome on Windows or Linux, a different one at every call
+// One browser for the whole program: a real browser does not change at every page.
+// Chrome writes only the major version in the user agent, update it now and then (157 is stable in 11.2026)
 
-const SYSTEMS = [
-  'Windows NT 10.0; Win64; x64',
-  'Windows NT 10.0; Win64; x64',
-  'X11; Linux x86_64',
-];
-const FIRST_VERSION = 138;
-const LAST_VERSION = 146;
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
+const ACCEPT_LANGUAGE = 'it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7';
 
-function pick(items) {
-  return items[Math.floor(Math.random() * items.length)];
-}
-
+/** User agent of the program, always the same */
 function getHeaders() {
-  const version = FIRST_VERSION + Math.floor(Math.random() * (LAST_VERSION - FIRST_VERSION + 1));
-  return `Mozilla/5.0 (${pick(SYSTEMS)}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version}.0.0.0 Safari/537.36`;
+  return USER_AGENT;
 }
 
-module.exports = { getHeaders };
+/** Headers that a browser sends with every request, the ones given win over them */
+function browserHeaders(headers = {}) {
+  const merged = { 'user-agent': USER_AGENT, 'accept-language': ACCEPT_LANGUAGE };
+  for (const [name, value] of Object.entries(headers)) merged[name.toLowerCase()] = value;
+  return merged;
+}
+
+module.exports = { getHeaders, browserHeaders, USER_AGENT, ACCEPT_LANGUAGE };

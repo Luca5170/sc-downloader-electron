@@ -6,7 +6,8 @@ const nas = require('../lib/nas');
 const history = require('../util/history');
 const paths = require('../paths');
 const { console } = require('../util/console');
-const { map, Mutex } = require('../util/pool');
+const http = require('../util/http');
+const { Mutex } = require('../util/pool');
 
 const MAX_TITLES = 20;          // Titles in the row
 const MAX_SEEDS = 10;           // Recent downloads used to find new titles
@@ -132,7 +133,12 @@ async function importDownloads(site) {
     return;
   }
 
-  const titles = await map(found, (item) => findTitle(site, item).catch(() => null), 6);
+  // One search at a time, hundreds together get the program banned
+  const titles = [];
+  for (const item of found) {
+    await http.background.wait();
+    titles.push(await findTitle(site, item).catch(() => null));
+  }
   const known = new Set(getPast().map((title) => title.id));
   const imported = new Map();
 
@@ -191,6 +197,7 @@ class Recommender {
 
   async getPage(title) {
     if (!this.pages.has(title.id)) {
+      await http.background.wait();
       try {
         this.pages.set(title.id, await this.site.request((domain, version) => Page.getTitle(title.id, title.slug, domain, version)));
       } catch {
@@ -201,8 +208,10 @@ class Recommender {
     return this.pages.get(title.id);
   }
 
-  getPages(titles) {
-    return map(titles, (title) => this.getPage(title), 6);
+  async getPages(titles) {
+    const pages = [];
+    for (const title of titles) pages.push(await this.getPage(title));
+    return pages;
   }
 
   async compute(past) {

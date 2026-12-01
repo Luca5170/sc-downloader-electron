@@ -4,6 +4,7 @@ const fs = require('fs');
 const anime = require('../api/anime');
 const film = require('../api/film');
 const tv = require('../api/tv');
+const { readLanguages } = require('../api/vixcloud');
 const nas = require('../lib/nas');
 const history = require('../util/history');
 const storage = require('../util/storage');
@@ -135,6 +136,7 @@ class DownloadManager {
       episode_id: null,
       episode_number: null,
       episode_name: null,
+      subtitles: null,              // Languages chosen for the subtitles, null when nobody chose
       status: 'queued',
       stage: null,
       done: 0,
@@ -165,6 +167,7 @@ class DownloadManager {
       type: item.type === 'tv' ? 'tv' : 'movie',
       year: item.year ? String(item.year).slice(0, 4) : null,
       poster: typeof item.poster === 'string' ? item.poster : null,
+      subtitles: readLanguages(item.subtitles),
     };
 
     if (job.source === 'anime') {
@@ -381,7 +384,7 @@ class DownloadManager {
 
     const domain = this.site.domain;
 
-    if (job.type === 'movie') return film.mainDwFilm(job.title_id, job.slug, domain, progress, media);
+    if (job.type === 'movie') return film.mainDwFilm(job.title_id, job.slug, domain, progress, media, job.subtitles);
 
     const { episodes, index, token } = await step("Ricerca dell'episodio sul sito", async () => {
       const props = await this.site.request((site, version) => tv.getSeason(job.title_id, job.slug, site, version, job.season));
@@ -394,7 +397,7 @@ class DownloadManager {
     });
 
     this.checkCancel(job);
-    return tv.dwSingleEp(job.title_id, episodes, index, domain, token, job.slug, job.season, progress, media);
+    return tv.dwSingleEp(job.title_id, episodes, index, domain, token, job.slug, job.season, progress, media, job.subtitles);
   }
 
   async downloadAnime(job, progress, media) {

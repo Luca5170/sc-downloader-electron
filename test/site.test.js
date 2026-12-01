@@ -134,6 +134,21 @@ test('nomi dei file e cartelle del NAS come nella versione python', () => {
     '/volume1/Serie TV/One Piece (1999)/Stagione 01/One Piece - S01E6.5.mp4');
 });
 
+test('cartella del NAS sbagliata: trova quella giusta invece di crearne una nuova', async () => {
+  const config = { film_path: '/home/Luca/Film', tv_path: '/home/Luca/Serie TV/', anime_path: '' };
+
+  assert.strictEqual(nas.getBaseFolder(config, '/home/Luca/Serie TV/X (2026)/Stagione 01/X - S01E01.mp4'), '/home/Luca/Serie TV');
+  assert.strictEqual(nas.getBaseFolder(config, '/home/Luca/Film/Y (2026)/Y (2026).mp4'), '/home/Luca/Film');
+  assert.strictEqual(nas.getBaseFolder(config, '/altro/Z.mp4'), null);
+
+  // Sftp of a nas where /home is already the home of the user
+  const folders = new Set(['/', '/home', '/home/Film', '/home/Serie TV']);
+  const sftp = { isFolder: async (remote) => folders.has(remote) };
+
+  assert.strictEqual(await nas.findSimilarFolder(sftp, '/home/Luca/Serie TV'), '/home/Serie TV');
+  assert.strictEqual(await nas.findSimilarFolder(sftp, '/home/Luca/Musica'), null);
+});
+
 test('errori spiegati in italiano', async () => {
   const blocked = new RequestError('getaddrinfo ENOTFOUND', { code: 'ENOTFOUND', url: 'https://streamingcommunityz.photos/' });
   assert.match(describe(blocked), /Il dominio streamingcommunityz\.photos non esiste/);

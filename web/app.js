@@ -215,6 +215,7 @@ const state = {
   eta: new Map(),
   nas: null,
   progress: { entries: [], continue: {} },
+  subtitles: { key: null, languages: null },
 };
 
 const detailCache = new Map();
@@ -448,18 +449,22 @@ async function testNas() {
 
     const labels = { film_path: 'Film', tv_path: 'Serie TV', anime_path: 'Anime' };
     const details = [];
+    let missing = false;
 
     for (const [key, folder] of Object.entries(result.folders)) {
       if (!folder.path) continue;
 
-      details.push(h('div', {}, `${labels[key]}: `, h('code', {}, folder.path), folder.exists ? ' — cartella trovata' : ' — non esiste ancora, la creo al primo caricamento'));
+      missing ||= !folder.exists;
+      details.push(h('div', {}, `${labels[key]}: `, h('code', {}, folder.path), folder.exists ? ' — cartella trovata' : ' — non esiste: finché non la crei o correggi il percorso, i file restano sul PC'));
 
-      if (!folder.exists && folder.near.length) {
+      if (!folder.exists && folder.similar) {
+        details.push(h('div', {}, 'Forse è ', h('code', {}, folder.similar)));
+      } else if (!folder.exists && folder.near.length) {
         details.push(h('div', {}, 'Lì accanto ci sono: ', h('code', {}, folder.near.slice(0, 8).join(', '))));
       }
     }
 
-    showNasResult(true, 'Collegamento riuscito', details);
+    showNasResult(!missing, missing ? 'Collegamento riuscito, ma qualche cartella non esiste' : 'Collegamento riuscito', details);
   } catch (error) {
     showNasResult(false, error.message);
   } finally {
@@ -1265,7 +1270,7 @@ function detailBody(detail) {
       h('div', {},
         plot,
         more,
-        detail.type === 'tv' ? null : h('div', { class: 'detail-actions' }, movieButton(detail), watchMovie),
+        detail.type === 'tv' ? null : h('div', { class: 'detail-actions' }, movieButton(detail), watchMovie, subtitlePicker(detail)),
         watchNote),
       credits.length ? h('dl', { class: 'credits' }, credits) : null),
     detail.type === 'tv' ? h('section', { class: 'seasons', id: 'seasons', 'aria-label': 'Episodi' }) : null,
@@ -1755,6 +1760,7 @@ function episodesToolbar() {
     h('button', { class: 'button ghost small', type: 'button', id: 'select-all', onclick: toggleAllEpisodes }, 'Seleziona tutti'),
     h('button', { class: 'button primary small', type: 'button', id: 'download-selected', onclick: queueSelectedEpisodes }, icon('download'), h('span', {}, 'Scarica')),
     watchButton(watchEpisode, 'small', 'watch-episode'),
+    subtitlePicker(state.detail, 'small'),
     h('span', { class: 'toolbar-count', id: 'selection-count', 'aria-live': 'polite' }));
 }
 
@@ -1849,6 +1855,7 @@ function queueSelectedEpisodes() {
       episode_id: episode.id,
       episode_number: episode.number,
       episode_name: episode.name,
+      subtitles: chosenSubtitles(detail),
     }));
 
   if (!items.length) return;
@@ -1885,6 +1892,89 @@ function refreshDetailStates() {
   });
 }
 
+/* ---------- Subtitles of a download ---------- */
+
+const SUBTITLE_LANGUAGES = [['ita', 'Italiano'], ['eng', 'Inglese'], ['fra', 'Francese'], ['deu', 'Tedesco'], ['spa', 'Spagnolo'], ['jpn', 'Giapponese']];
+const SUBTITLE_DEFAULT = ['ita', 'eng'];
+const SUBTITLE_ALL = '*';
+
+/** Languages chosen in the page of this title, null when nobody touched them: the program keeps its own choice */
+function chosenSubtitles(title) {
+  return state.subtitles.key === keyOf(title) ? state.subtitles.languages : null;
+}
+
+function subtitleLabel(languages) {
+  if (languages.includes(SUBTITLE_ALL)) return 'Tutte le lingue';
+  const names = SUBTITLE_LANGUAGES.filter(([code]) => languages.includes(code)).map(([, name]) => name);
+  return names.length ? names.join(', ') : 'Nessuno';
+}
+
+/** Which subtitles go inside the files downloaded from this page. Anime have them inside the video */
+function subtitlePicker(title, size = '') {
+  if (isAnime(title)) return null;
+
+  // The choice is of a title: another one starts again from italian and english
+  if (state.subtitles.key !== keyOf(title)) state.subtitles = { key: null, languages: null };
+
+  const current = () => chosenSubtitles(title) || SUBTITLE_DEFAULT;
+  const label = h('span', {});
+  const inputs = new Map();
+
+  const change = (code, checked) => {
+    let languages = current().filter((item) => item !== code);
+    if (checked) languages = code === SUBTITLE_ALL ? [SUBTITLE_ALL] : [...languages.filter((item) => item !== SUBTITLE_ALL), code];
+
+    state.subtitles = { key: keyOf(title), languages };
+    show();
+  };
+
+  const show = () => {
+    const languages = current();
+    const all = languages.includes(SUBTITLE_ALL);
+    label.textContent = subtitleLabel(languages);
+
+    for (const [code, input] of inputs) {
+      input.checked = all || languages.includes(code);
+      input.disabled = all && code !== SUBTITLE_ALL;
+    }
+  };
+
+  const option = (code, name) => {
+    const input = h('input', { type: 'checkbox', onchange: () => change(code, input.checked) });
+    inputs.set(code, input);
+    return h('label', { class: 'subtitle-option' }, input, h('span', {}, name));
+  };
+
+  const picker = h('details', { class: 'subtitle-picker' },
+    h('summary', { class: `button ghost ${size}` }, 'Sottotitoli:', label),
+    h('div', { class: 'subtitle-panel' },
+      h('p', { class: 'subtitle-title' }, title.type === 'tv' ? 'Sottotitoli degli episodi che scarichi' : 'Sottotitoli del film che scarichi'),
+      SUBTITLE_LANGUAGES.map(([code, name]) => option(code, name)),
+      h('div', { class: 'subtitle-all' },
+        option(SUBTITLE_ALL, 'Tutte le lingue disponibili'),
+        h('p', { class: 'subtitle-note' }, 'Con decine di lingue nel file alcune TV non avviano il video.')),
+      h('p', { class: 'subtitle-note' }, 'Nel file entrano solo le lingue che il sito ha per quel video.')));
+
+  show();
+  return picker;
+}
+
+// A click outside closes the list
+document.addEventListener('click', (event) => {
+  $$('.subtitle-picker[open]').forEach((picker) => {
+    if (!picker.contains(event.target)) picker.open = false;
+  });
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+
+  $$('.subtitle-picker[open]').forEach((picker) => {
+    picker.open = false;
+    $('summary', picker).focus();
+  });
+});
+
 /* ---------- Downloads ---------- */
 
 async function queueMovie(title) {
@@ -1900,7 +1990,7 @@ async function queueMovie(title) {
     }
   }
 
-  queueDownloads([{ id: movie.id, slug: movie.slug, name: movie.name, source: movie.source || 'sc', year: movie.year, type: 'movie', poster: movie.poster }]);
+  queueDownloads([{ id: movie.id, slug: movie.slug, name: movie.name, source: movie.source || 'sc', year: movie.year, type: 'movie', poster: movie.poster, subtitles: chosenSubtitles(movie) }]);
 }
 
 async function queueDownloads(items) {
@@ -2258,6 +2348,7 @@ async function retryJob(job) {
     episode_id: job.episode_id,
     episode_number: job.episode_number,
     episode_name: job.episode_name,
+    subtitles: job.subtitles,
   }]);
 }
 

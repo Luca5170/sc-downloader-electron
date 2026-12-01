@@ -2,12 +2,19 @@
 
 // Requests to the sites: a session keeps its cookies and headers, like requests.Session of the python version
 
+const { Agent } = require('undici');
+const dns = require('./dns');
 const { HttpError, RequestError, isNetworkError, waitOnline, sleep } = require('./errors');
+const { browserHeaders } = require('./headers');
 
 const TIMEOUT = 20;
+// The names are asked over https: the dns of the system may be the one of a provider that blocks the sites
+const dispatcher = new Agent({ connect: { lookup: dns.lookup } });
 const RETRY_CODES = new Set([429, 500, 502, 503, 504]);
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 10;
+const BACKGROUND_INTERVAL = 1000;    // Milliseconds between two requests made in background
+const MAX_RETRY_AFTER = 120;
 
 
 // [ cookies ]
@@ -191,7 +198,7 @@ async function send(method, url, options = {}) {
   let body = buildBody(options, extraHeaders);
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const headers = { ...(session?.headers || {}), ...extraHeaders, ...(options.headers || {}) };
+    const headers = browserHeaders({ ...(session?.headers || {}), ...extraHeaders, ...(options.headers || {}) });
     const cookies = [...(session ? session.cookies.matching(current).map((cookie) => [cookie.name, cookie.value]) : []),
       ...Object.entries(options.cookies || {})];
 
@@ -203,7 +210,7 @@ async function send(method, url, options = {}) {
     let raw;
 
     try {
-      raw = await fetch(current, { method: verb, headers, body, redirect: 'manual', signal: signals });
+      raw = await fetch(current, { method: verb, headers, body, redirect: 'manual', signal: signals, dispatcher });
     } catch (error) {
       timer.clear();
       if (options.signal?.aborted) throw options.signal.reason || error;
@@ -251,10 +258,15 @@ async function request(method, url, options = {}) {
   const retries = options.retries ?? 3;
 
   for (let attempt = 0; attempt <= retries; attempt++) {
+    let delay = Math.min(2 ** attempt, 10);
+
     try {
       const response = await send(method, url, options);
 
       if (!RETRY_CODES.has(response.status) || attempt === retries) return response;
+
+      // 429 means too many requests: the site says how long to wait, asking again at once makes it worse
+      if (response.status === 429) delay = getRetryAfter(response, 15 * (attempt + 1));
 
     } catch (error) {
       if (attempt === retries || !isNetworkError(error)) throw error;
@@ -264,14 +276,46 @@ async function request(method, url, options = {}) {
       if (!options.wait && attempt >= 1) throw error;
     }
 
-    await sleep(Math.min(2 ** attempt, 10) * 1000);
+    await sleep(delay * 1000);
   }
 
   throw new RequestError(`Nessuna risposta da ${url}`, { url });
 }
 
+/** Seconds asked by the header Retry-After, a date or an unknown value gives the default */
+function getRetryAfter(response, fallback) {
+  const value = (response.headers.get('retry-after') || '').trim();
+  return /^\d+$/.test(value) ? Math.min(Number(value), MAX_RETRY_AFTER) : fallback;
+}
+
+
+// [ background ]
+/**
+ * Pause between the requests made in background (imports, recommendations): they go one at a time,
+ * many pages opened in the same second are what a bot does and the site bans for it
+ */
+class Pacer {
+  constructor(interval) {
+    this.interval = interval;
+    this.last = 0;
+    this.queue = Promise.resolve();
+  }
+
+  wait() {
+    const turn = this.queue.then(async () => {
+      const delay = this.last + this.interval - Date.now();
+      if (delay > 0) await sleep(delay);
+      this.last = Date.now();
+    });
+    this.queue = turn.catch(() => {});
+    return turn;
+  }
+}
+
+const background = new Pacer(BACKGROUND_INTERVAL);
+
 function get(url, options = {}) {
   return request('GET', url, options);
 }
 
-module.exports = { Session, CookieJar, Response, send, request, get, TIMEOUT };
+module.exports = { Session, CookieJar, Response, send, request, get, getRetryAfter, Pacer, background, TIMEOUT };

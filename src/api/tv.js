@@ -43,10 +43,10 @@ async function getIframe(tvId, episodeId, domain, token) {
   const src = vixcloud.getIframeSrc(response.text);
   if (!src) throw new DownloadError("La pagina dell'episodio non contiene il player: l'episodio non è disponibile sul sito", false);
 
-  return vixcloud.getPlayerScript(src);
+  return vixcloud.getPlayerScript(src, `${getBaseUrl(domain)}/`);
 }
 
-async function dwSingleEp(tvId, eps, index, domain, token, tvName, season, progressCallback = null, media = null) {
+async function dwSingleEp(tvId, eps, index, domain, token, tvName, season, progressCallback = null, media = null, subtitles = null) {
   const episode = eps[index];
   console.print(`Download ep: ${episode.n} => ${episode.name}`);
 
@@ -60,7 +60,7 @@ async function dwSingleEp(tvId, eps, index, domain, token, tvName, season, progr
   if (player.audioUrl) console.print('Use m3u8 audio => True');
 
   await downloadM3u8({
-    m3u8Index: player.videoUrl, m3u8Audio: player.audioUrl, subtitles: await vixcloud.getSubtitles(player.master), key: player.key, outputFilename: mp4Path, progressCallback,
+    m3u8Index: player.videoUrl, m3u8Audio: player.audioUrl, subtitles: await vixcloud.getSubtitles(player.master, subtitles), key: player.key, outputFilename: mp4Path, progressCallback,
   });
 
   // Rename the file and move it to the nas if it is enabled

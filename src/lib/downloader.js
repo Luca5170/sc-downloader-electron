@@ -18,13 +18,14 @@ const {
   DownloadError, DiskFullError, isDiskFull, isNetworkError, isOnline, waitOnline, describeResponse, step, sleep,
 } = require('../util/errors');
 
-const MAX_WORKER = 12;          // Cdn of the site answer 503 when it gets too many segments together
+const MAX_WORKER = 6;           // Cdn of the site answer 503 when it gets too many segments together, and many connections look like a bot
 const MIN_WORKER = 2;
 const RETRY_WORKER = 2;         // Used for the segments that failed the first time
 const BUSY_CODES = new Set([429, 500, 502, 503, 504]);
 const MIN_FREE_SPACE = 2 * 1024 ** 3;           // Needed to start a download
 const MIN_FREE_SPACE_JOIN = 200 * 1024 ** 2;    // Below this a failed join is a full disk
 const COPY_CHUNK = 8 * 1024 * 1024;             // Pieces of a video copied to another disk
+const FAST_START = ['-movflags', '+faststart'];  // Index at the start of the file: a tv that reads it from a nas starts at once
 
 
 // [ helpers ]
@@ -483,7 +484,7 @@ class M3U8Segments {
   }
 
   /** Join all segments file to a mp4 file name */
-  async join(outputFilename, check = null) {
+  async join(outputFilename, check = null, final = false) {
     // A video with a hole is worse than no video: every segment must be there
     const missing = this.segments.filter((_, index) => !fs.existsSync(this.segmentPath(index)));
     if (missing.length) throw new DownloadError(`${missing.length} segmenti mancanti, il download riprenderà da qui`);
@@ -494,7 +495,7 @@ class M3U8Segments {
 
     console.log('Start join all file');
     try {
-      await ffmpeg.run(['-f', 'concat', '-safe', '0', '-i', fileListPath, '-c', 'copy', '-loglevel', 'error', '-y', outputFilename], check);
+      await ffmpeg.run(['-f', 'concat', '-safe', '0', '-i', fileListPath, '-c', 'copy', ...(final ? FAST_START : []), '-loglevel', 'error', '-y', outputFilename], check);
 
     } catch (error) {
       if (error instanceof DownloadCancelled) {
@@ -586,7 +587,7 @@ class M3U8Downloader {
       await video.downloadTs();
     });
     this.updateProgress('join_video');
-    await step('Unione dei segmenti del video', () => video.join(this.tempVideo, () => this.updateProgress('join_video')));
+    await step('Unione dei segmenti del video', () => video.join(this.tempVideo, () => this.updateProgress('join_video'), !this.m3u8Audio && !this.subtitles.length));
 
     if (!this.m3u8Audio) return this.addSubtitles(this.tempVideo);
 
@@ -615,7 +616,7 @@ class M3U8Downloader {
 
     return step('Aggiunta dei sottotitoli', async () => {
       const inputs = ['-i', videoPath];
-      const options = ['-map', '0', '-c', 'copy', '-c:s', 'mov_text'];
+      const options = ['-map', '0', '-c', 'copy', '-c:s', 'mov_text', ...FAST_START];
 
       this.subtitles.forEach((track, index) => {
         const subtitlePath = path.join(this.workFolder, `subtitle_${index}.vtt`);
@@ -652,7 +653,7 @@ class M3U8Downloader {
     try {
       await ffmpeg.run([
         '-i', this.tempVideo, '-i', this.tempAudio, '-map', '0:v', '-map', '1:a',
-        '-vcodec', 'copy', '-acodec', 'copy', '-shortest', '-strict', 'experimental', '-loglevel', 'error', '-y', this.tempMerged,
+        '-vcodec', 'copy', '-acodec', 'copy', '-shortest', '-strict', 'experimental', ...(this.subtitles.length ? [] : FAST_START), '-loglevel', 'error', '-y', this.tempMerged,
       ], () => this.updateProgress('merge'));
 
     } catch (error) {

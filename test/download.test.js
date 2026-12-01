@@ -243,6 +243,21 @@ test('una traccia rotta viene saltata, se è quella dei forzati non resta nulla 
   assert.deepStrictEqual(await vixcloud.getSubtitles(masterWith(['ita-forced', 'missing'], ['ita', 'full'])), []);
 });
 
+test('lingue dei sottotitoli: italiano e inglese se nessuno sceglie, altrimenti quelle scelte per il download', async () => {
+  makeTracks();
+  const master = () => masterWith(['ita-forced', 'forced'], ['ita', 'full'], ['eng', 'eng'], ['spa', 'full'], ['fre', 'full'], ['ara', 'full']);
+  const kept = async (languages) => (await vixcloud.getSubtitles(master(), vixcloud.readLanguages(languages))).map((track) => `${track.language}${track.forced ? '!' : ''}`);
+
+  assert.deepStrictEqual(await kept(undefined), ['ita!', 'ita', 'eng']);
+  assert.deepStrictEqual(await kept(['ita', 'eng']), ['ita!', 'ita', 'eng']);
+  assert.deepStrictEqual(await kept(['FRA', 'spa', 'x y']), ['spa', 'fre']);
+  assert.deepStrictEqual(await kept(['*']), ['ita!', 'ita', 'eng', 'spa', 'fre', 'ara']);
+  assert.deepStrictEqual(await kept([]), []);
+
+  // Without the italian ones no track is shown by itself
+  assert.ok((await vixcloud.getSubtitles(master(), ['eng'])).every((track) => !track.default));
+});
+
 test('testo dei sottotitoli: accenti giusti senza charset, a pezzi, in cp1252', async () => {
   makeTrack('utf8bom', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(`WEBVTT\r\n\r\n00:01.000 --> 00:02.000\r\n${FORCED_TEXT}\r\n`)]));
   assert.strictEqual(await vixcloud.readSubtitle(`${base}/sub/utf8bom/index.m3u8`), `WEBVTT\n\n00:01.000 --> 00:02.000\n${FORCED_TEXT}\n`);

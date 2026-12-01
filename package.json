@@ -1,7 +1,7 @@
 {
   "name": "sc-downloader",
   "productName": "SC Downloader",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Film, serie TV e anime di StreamingCommunity e AnimeUnity: guarda, scarica e carica sul NAS",
   "main": "main.js",
   "author": "Luca",
@@ -33,7 +33,10 @@
     "directories": {
       "output": "dist"
     },
-    "electronLanguages": ["it", "en-US"],
+    "electronLanguages": [
+      "it",
+      "en-US"
+    ],
     "files": [
       "main.js",
       "updater.js",
@@ -53,7 +56,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "assets/icon.ico",

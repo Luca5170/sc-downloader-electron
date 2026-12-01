@@ -21,10 +21,10 @@ async function getIframe(idTitle, domain) {
   const src = vixcloud.getIframeSrc(response.text);
   if (!src) throw new DownloadError('La pagina del film non contiene il player: il video non è disponibile sul sito', false);
 
-  return vixcloud.getPlayerScript(src);
+  return vixcloud.getPlayerScript(src, `${getBaseUrl(domain)}/`);
 }
 
-async function mainDwFilm(idFilm, titleName, domain, progressCallback = null, media = null) {
+async function mainDwFilm(idFilm, titleName, domain, progressCallback = null, media = null, subtitles = null) {
   const embedContent = await step('Ricerca del film sul sito', () => getIframe(idFilm, domain));
   const player = await step('Lettura del player', () => vixcloud.readPlayer(embedContent));
 
@@ -34,7 +34,7 @@ async function mainDwFilm(idFilm, titleName, domain, progressCallback = null, me
   if (player.audioUrl) console.print('Use m3u8 audio => True');
 
   await downloadM3u8({
-    m3u8Index: player.videoUrl, m3u8Audio: player.audioUrl, subtitles: await vixcloud.getSubtitles(player.master), key: player.key, outputFilename: mp4Path, progressCallback,
+    m3u8Index: player.videoUrl, m3u8Audio: player.audioUrl, subtitles: await vixcloud.getSubtitles(player.master, subtitles), key: player.key, outputFilename: mp4Path, progressCallback,
   });
 
   // Rename the file and move it to the nas if it is enabled

@@ -176,11 +176,32 @@ async function readSubtitle(url) {
   return `WEBVTT\n\n${body}\n`;
 }
 
-/** Subtitles to put inside the file, they are an extra: the video is downloaded also when they fail */
-async function getSubtitles(master) {
+/** Languages of the subtitles chosen for a download: null when nobody chose, a list that can be empty or hold ALL_LANGUAGES */
+function readLanguages(value) {
+  if (!Array.isArray(value)) return null;
+
+  const codes = value.slice(0, 60).map((item) => String(item).toLowerCase());
+  return [...new Set(codes)].filter((code) => code === ALL_LANGUAGES || /^[a-z]{2,3}$/.test(code));
+}
+
+function isChosen(track, languages) {
+  const codes = languages.map((code) => SAME_LANGUAGE[code] || code);
+  return codes.includes(ALL_LANGUAGES) || codes.includes(SAME_LANGUAGE[track.language] || track.language);
+}
+
+/**
+ * Subtitles to put inside the file, they are an extra: the video is downloaded also when they fail.
+ * Languages are the ones chosen for this download, null when nobody chose
+ */
+async function getSubtitles(master, languages = null) {
   const found = [];
 
-  for (const track of getSubtitleTracks(master)) {
+  // Some titles have 30 languages: with so many tracks in the file the players of tv and dlna dont start it
+  const tracks = getSubtitleTracks(master).filter((track) => (languages
+    ? isChosen(track, languages)
+    : track.default || SAVED_LANGUAGES.includes(track.language)));
+
+  for (const track of tracks) {
     try {
       found.push({ ...track, text: await readSubtitle(track.url) });
       console.log(`Download subtitle: ${track.title}`);
@@ -190,7 +211,7 @@ async function getSubtitles(master) {
   }
 
   // With no default track the players would show the first one: every line of a dubbed film subtitled
-  if (!found.some((track) => track.default)) {
+  if (!languages && !found.some((track) => track.default)) {
     console.print('Subtitles => no track to show by itself');
     return [];
   }
@@ -240,5 +261,5 @@ async function readPlayer(embedContent) {
 
 module.exports = {
   getPlayerScript, getIframeSrc, parseContent, getPlaylist, getMasterPlaylist, getM3u8Url, getM3u8Audio, getM3u8Key,
-  getSubtitleTracks, readSubtitle, getSubtitles, getStream, readPlayer,
+  getSubtitleTracks, readSubtitle, readLanguages, getSubtitles, getStream, readPlayer,
 };
