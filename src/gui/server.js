@@ -701,7 +701,10 @@ class App {
 
   // [ folder of the videos ]
   videosStatus() {
-    return { path: videos.loadPath(), folder: paths.videos(), default: paths.defaultVideos(), docker: torrentConfig.IN_DOCKER };
+    return {
+      path: videos.loadPath(), folder: paths.videos(), default: paths.defaultVideos(), docker: torrentConfig.IN_DOCKER,
+      library: videos.loadLibrary(), nas: nas.isEnabled(),
+    };
   }
 
   videosConfig() {
@@ -710,7 +713,8 @@ class App {
 
   saveVideos(query, body) {
     try {
-      videos.savePath(body.path);
+      const values = storage.isObject(body) ? body : {};
+      videos.save(Object.fromEntries(['path', ...videos.LIBRARY_KEYS].filter((key) => key in values).map((key) => [key, values[key]])));
     } catch (error) {
       if (error instanceof AppError) throw error;
       throw new ApiError(`Non riesco a scrivere in questa cartella: ${lowerFirst(describe(error))}`);

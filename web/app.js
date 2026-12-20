@@ -323,15 +323,25 @@ function showSettingsPanel(name) {
 
 /* ---------- Folder of the downloads ---------- */
 
+const LIBRARY_FIELDS = { film_path: '#videos-film', tv_path: '#videos-tv', anime_path: '#videos-anime' };
+
 function renderVideos(config) {
   $('#videos-path').value = config.path;
   $('#videos-path').placeholder = `Vuoto: ${config.default}`;
+  const library = config.library || {};
+  for (const [key, selector] of Object.entries(LIBRARY_FIELDS)) {
+    $(selector).value = library[key] || '';
+    $(selector).disabled = Boolean(config.nas);
+  }
+
   $('#videos-note').replaceChildren(
     'Ora i video vanno in ', h('code', {}, config.folder), '. ',
     config.docker
       ? 'In Docker vale un percorso del container: per usare una cartella del PC collegala in docker-compose.yml. '
       : '',
-    'Se il NAS è attivo, qui il file resta solo fino al caricamento.');
+    config.nas
+      ? 'Il NAS è attivo: qui il file resta solo fino al caricamento, le cartelle della libreria non vengono usate.'
+      : 'Se il NAS è attivo, qui il file resta solo fino al caricamento.');
 }
 
 async function loadVideos() {
@@ -353,7 +363,9 @@ async function saveVideos(event) {
   $('#videos-result').replaceChildren();
 
   try {
-    renderVideos(await api('/api/videos', { method: 'POST', body: { path: $('#videos-path').value.trim() } }));
+    const body = { path: $('#videos-path').value.trim() };
+    for (const [key, selector] of Object.entries(LIBRARY_FIELDS)) body[key] = $(selector).value.trim();
+    renderVideos(await api('/api/videos', { method: 'POST', body }));
     toast('Cartella dei download salvata', 'success');
   } catch (error) {
     $('#videos-result').replaceChildren(h('div', { class: 'result bad' }, h('strong', {}, error.message)));

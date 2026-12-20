@@ -9,6 +9,8 @@ const storage = require('../util/storage');
 const credentials = require('../util/credentials');
 const { console } = require('../util/console');
 const { DownloadCancelled } = require('../util/cancel');
+const videos = require('../util/videos');
+const paths = require('../paths');
 
 const CONFIG_FILE = 'nas.json';
 const KNOWN_HOSTS_FILE = 'nas_known_hosts.json';
@@ -118,19 +120,88 @@ function getFileName(media) {
   return year ? `${title} (${year})` : title;
 }
 
-/** Path of the file on the nas, with the folders used by media servers */
-function getRemotePath(config, media, extension = '.mp4') {
+/** Folders and name used by media servers, in the folders of the settings: Film (2020)/Film (2020).mp4 */
+function getLibraryPath(config, media, extension = '.mp4', join = path.join) {
   const folder = getTitleFolder(media) || 'Senza nome';
   const fileName = `${getFileName(media)}${extension}`;
 
   if (media.type === 'anime') {
     const base = config.anime_path || config.tv_path || config.film_path;
-    return media.single ? path.posix.join(base, folder, fileName) : path.posix.join(base, folder, 'Stagione 01', fileName);
+    return media.single ? join(base, folder, fileName) : join(base, folder, 'Stagione 01', fileName);
   }
 
-  if (media.type === 'tv') return path.posix.join(config.tv_path || config.film_path, folder, `Stagione ${pad2(media.season)}`, fileName);
+  if (media.type === 'tv') return join(config.tv_path || config.film_path, folder, `Stagione ${pad2(media.season)}`, fileName);
 
-  return path.posix.join(config.film_path, folder, fileName);
+  return join(config.film_path, folder, fileName);
+}
+
+/** Path of the file on the nas */
+function getRemotePath(config, media, extension = '.mp4') {
+  return getLibraryPath(config, media, extension, path.posix.join);
+}
+
+/**
+ * Folder of the library on this pc for this kind of video, null when it is not set.
+ * Unlike the nas there is no fallback: a kind without folder stays in the folder of the downloads
+ */
+function getLocalLibrary(media) {
+  const library = videos.loadLibrary();
+  const key = media.type === 'anime' ? 'anime_path' : media.type === 'tv' ? 'tv_path' : 'film_path';
+  return library[key] ? { film_path: library[key], tv_path: library[key], anime_path: library[key] } : null;
+}
+
+/** Move a file, also between two disks */
+function moveFile(source, target) {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+
+  try {
+    fs.renameSync(source, target);
+  } catch (error) {
+    if (error.code !== 'EXDEV') throw error;
+
+    // Another disk: the copy has a temporary name, so a media server never sees a half file
+    const temp = `${target}.part`;
+    try {
+      fs.copyFileSync(source, temp);
+      fs.renameSync(temp, target);
+    } catch (copyError) {
+      fs.rmSync(temp, { force: true });
+      throw copyError;
+    }
+    fs.unlinkSync(source);
+  }
+}
+
+/**
+ * Move a finished download in the folder of the library, with the names of the media servers.
+ * A folder that cant be written is never a lost download: the file stays where it is
+ */
+function moveToLibrary(localPath, media) {
+  const library = getLocalLibrary(media);
+  if (!library) return { path: localPath, warning: null };
+
+  const target = getLibraryPath(library, media, path.extname(localPath) || '.mp4');
+  if (path.resolve(target) === path.resolve(localPath)) return { path: localPath, warning: null };
+
+  try {
+    moveFile(localPath, target);
+    console.print(`Moved to the library => ${target}`);
+  } catch (error) {
+    console.log(`Libreria: ${error.message}, il file resta in ${localPath}`);
+    return { path: localPath, warning: `Non riesco a spostare il file nella cartella ${path.dirname(target)}: ${error.code || error.message}` };
+  }
+
+  // The folder of the series in the downloads stays empty: removed, only if empty
+  const folder = path.dirname(localPath);
+  if (path.resolve(folder) !== path.resolve(paths.videos())) {
+    try {
+      fs.rmdirSync(folder);
+    } catch {
+      // Other episodes are still there
+    }
+  }
+
+  return { path: target, warning: null };
 }
 
 /** Rename a downloaded file with its readable name */
@@ -545,7 +616,8 @@ async function finalize(localPath, media = null, progressCallback = null) {
   result.path = renamed;
   const config = loadConfig();
 
-  if (!isEnabled(config)) return result;
+  // Without the nas the file goes in the folders of the library, when they are set
+  if (!isEnabled(config)) return { ...result, ...moveToLibrary(renamed, media) };
 
   let remotePath;
 
@@ -592,6 +664,6 @@ async function finalize(localPath, media = null, progressCallback = null) {
 
 module.exports = {
   NasError, PASSWORD_ENV, loadConfig, saveConfig, isEnabled, getPassword, savePassword,
-  cleanName, getFileName, getRemotePath, getBaseFolder, findSimilarFolder, renameLocal, isReachable, openSftp, withSftp, testConnection,
+  cleanName, getFileName, getLibraryPath, getRemotePath, getLocalLibrary, moveToLibrary, getBaseFolder, findSimilarFolder, renameLocal, isReachable, openSftp, withSftp, testConnection,
   upload, makeProgress, finalize,
 };

@@ -2752,6 +2752,16 @@ a {
   line-height: 1.6;
 }
 
+.settings-subtitle {
+  margin: 30px 0 4px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.settings-subtitle + .form-note {
+  margin: 0 0 14px;
+}
+
 .domain-field {
   display: flex;
   align-items: center;

@@ -244,6 +244,15 @@
           <label class="field"><span>Percorso</span><input id="videos-path" type="text" spellcheck="false" autocomplete="off"></label>
         </div>
 
+        <h3 class="settings-subtitle">Cartelle della libreria</h3>
+        <p class="form-note">Facoltative. A fine download il file viene spostato qui con i nomi che vogliono i media server (Film (2020)/Film (2020).mp4, Serie (2020)/Stagione 01/…), così Plex, Jellyfin o Theater lo trovano da soli. Una cartella vuota lascia quel tipo di video nella cartella dei download.</p>
+
+        <div class="fields">
+          <label class="field"><span>Film</span><input id="videos-film" type="text" spellcheck="false" autocomplete="off" placeholder="Vuoto: nella cartella dei download"></label>
+          <label class="field"><span>Serie TV</span><input id="videos-tv" type="text" spellcheck="false" autocomplete="off" placeholder="Vuoto: nella cartella dei download"></label>
+          <label class="field"><span>Anime</span><input id="videos-anime" type="text" spellcheck="false" autocomplete="off" placeholder="Vuoto: nella cartella dei download"></label>
+        </div>
+
         <p class="form-note" id="videos-note"></p>
         <div id="videos-result"></div>
 
